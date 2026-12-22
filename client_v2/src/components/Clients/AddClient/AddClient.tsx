@@ -26,6 +26,7 @@ import theme from 'panel/lib/theme';
 
 import { ClientsHeader } from './blocks/ClientsHeader';
 import { Identifiers } from './blocks/Identifiers/Identifiers';
+import { DNSPolicy } from './blocks/DNSPolicy';
 
 import s from './AddClient.module.pcss';
 
@@ -311,6 +312,8 @@ export const AddClient = () => {
                             />
                         )}
                     </SwitchGroup>
+
+                    <DNSPolicy />
 
                     <div class={s.actions}>
                         <Button
