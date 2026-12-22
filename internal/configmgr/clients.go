@@ -39,6 +39,8 @@ type ClientSourcesConfig struct {
 
 // Client represents the on-disk persistent client.
 type Client struct {
+	DNSPolicy *client.DNSPolicy `yaml:"dns_policy,omitempty"`
+
 	// BlockedServices is the configuration of blocked services of a client.
 	BlockedServices *BlockedServices `yaml:"blocked_services"`
 
@@ -120,5 +122,5 @@ func (c *Client) Validate() (err error) {
 
 	// TODO(d.kolyshev):  Add more validations.
 
-	return validate.NoGreaterThan("upstreams_cache_size", c.UpstreamsCacheSize, math.MaxUint32)
+	return errors.Join(c.DNSPolicy.Validate(), validate.NoGreaterThan("upstreams_cache_size", c.UpstreamsCacheSize, math.MaxUint32))
 }
