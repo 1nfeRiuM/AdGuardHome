@@ -2613,10 +2613,43 @@
             (24 hours).
           'minimum': 0
           'maximum': 86400000
+    'ClientDNSRewrite':
+      'type': 'object'
+      'required': ['domain', 'type', 'answer']
+      'properties':
+        'domain': {'type': 'string', 'example': '*.example.org'}
+        'type': {'type': 'string', 'enum': ['A', 'AAAA', 'CNAME', 'NXDOMAIN']}
+        'answer': {'type': 'string', 'example': '192.0.2.1'}
+    'ClientDNSPolicy':
+      'type': 'object'
+      'description': 'Policy applied only to requests identified by a configured encrypted DNS ClientID. Omit on update to keep existing policy.'
+      'properties':
+        'rate': {'type': 'integer', 'minimum': 0, 'maximum': 100000}
+        'burst': {'type': 'integer', 'minimum': 0, 'maximum': 100000}
+        'daily': {'type': 'integer', 'minimum': 0, 'maximum': 1000000000000}
+        'monthly': {'type': 'integer', 'minimum': 0, 'maximum': 1000000000000}
+        'disabled': {'type': 'boolean'}
+        'allowed_domains': {'type': 'array', 'items': {'type': 'string'}}
+        'blocked_domains': {'type': 'array', 'items': {'type': 'string'}}
+        'expires': {'type': 'string', 'description': 'RFC3339 timestamp or empty for no expiration.'}
+        'rewrites':
+          'type': 'array'
+          'items': {'$ref': '#/components/schemas/ClientDNSRewrite'}
+    'ClientDNSPolicyUsage':
+      'type': 'object'
+      'readOnly': true
+      'required': ['accepted', 'rejected', 'today', 'this_month']
+      'properties':
+        'accepted': {'type': 'integer', 'minimum': 0}
+        'rejected': {'type': 'integer', 'minimum': 0}
+        'today': {'type': 'integer', 'minimum': 0}
+        'this_month': {'type': 'integer', 'minimum': 0}
     'Client':
       'type': 'object'
       'description': 'Client information.'
       'properties':
+        'dns_policy': {'$ref': '#/components/schemas/ClientDNSPolicy'}
+        'dns_policy_usage': {'$ref': '#/components/schemas/ClientDNSPolicyUsage'}
         'name':
           'type': 'string'
           'description': 'Name'
