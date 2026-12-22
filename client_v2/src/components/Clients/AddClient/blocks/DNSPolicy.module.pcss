@@ -1,0 +1,12 @@
+.section { padding: 8px 16px 16px; display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.section p { color: var(--default-description-text); margin: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; }
+.grid label { grid-column: auto; }
+.ids, .stats { display: flex; flex-wrap: wrap; gap: 10px 20px; overflow-wrap: anywhere; }
+.ids code { padding: 8px; border: 1px solid var(--default-border); border-radius: 6px; }
+.rewrite { border: 1px solid var(--default-border); padding: 12px; border-radius: 8px; display: flex; flex-direction: column; gap: 8px; }
+.select { display: flex; flex-direction: column; gap: 4px; }
+.select select { padding: 8px; color: var(--default-main-text); background: var(--default-bg); border: 1px solid var(--default-border); border-radius: 4px; }
+.note { font-size: 13px; }
+
+.endpoint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
