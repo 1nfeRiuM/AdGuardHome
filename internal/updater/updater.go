@@ -3,10 +3,10 @@ package updater
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"io/fs"
@@ -14,14 +14,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghos"
-	"github.com/AdguardTeam/AdGuardHome/internal/version"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/ioutil"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
@@ -37,32 +35,22 @@ type Updater struct {
 	cmdCons executil.CommandConstructor
 
 	version string
-	channel string
 	goarch  string
 	goos    string
-	goarm   string
-	gomips  string
 
-	workDir         string
-	confName        string
-	execPath        string
-	versionCheckURL string
+	workDir  string
+	confName string
+	execPath string
 
 	// mu protects all fields below.
 	mu *sync.RWMutex
 
-	// TODO(a.garipov): See if all of these fields actually have to be in
-	// this struct.
-	currentExeName string // current binary executable
-	updateDir      string // "workDir/agh-update-v0.103.0"
-	packageName    string // "workDir/agh-update-v0.103.0/pkg_name.tar.gz"
-	backupDir      string // "workDir/agh-backup"
-	backupExeName  string // "workDir/agh-backup/AdGuardHome[.exe]"
-	updateExeName  string // "workDir/agh-update-v0.103.0/AdGuardHome[.exe]"
-	unpackedFiles  []string
+	updateDir     string
+	updateExeName string
 
 	newVersion string
 	packageURL string
+	digest     string
 
 	// Cached fields to prevent too many API requests.
 	prevCheckError  error
@@ -73,9 +61,10 @@ type Updater struct {
 // DefaultVersionURL returns the default URL for the version announcement.
 func DefaultVersionURL() *url.URL {
 	return &url.URL{
-		Scheme: urlutil.SchemeHTTPS,
-		Host:   "static.adtidy.org",
-		Path:   path.Join("adguardhome", version.Channel(), "version.json"),
+		Scheme:   urlutil.SchemeHTTPS,
+		Host:     "api.github.com",
+		RawQuery: "per_page=100",
+		Path:     "/repos/1nfeRiuM/AdGuardHome/releases",
 	}
 }
 
@@ -87,19 +76,11 @@ type Config struct {
 	// Logger is used for logging the update process.  It must not be nil.
 	Logger *slog.Logger
 
-	// VersionCheckURL is URL to the latest version announcement.  It must not
-	// be nil, see [DefaultVersionURL].
-	VersionCheckURL *url.URL
-
 	// CommandConstructor is used to run external commands.  It must not be nil.
 	CommandConstructor executil.CommandConstructor
 
 	// Version is the current AdGuard Home version.  It must not be empty.
 	Version string
-
-	// Channel is the current AdGuard Home update channel.  It must be a valid
-	// channel, see [version.ChannelBeta] and the related constants.
-	Channel string
 
 	// GOARCH is the current CPU architecture.  It must not be empty and must be
 	// one of the supported architectures.
@@ -108,14 +89,6 @@ type Config struct {
 	// GOOS is the current operating system.  It must not be empty and must be
 	// one of the supported OSs.
 	GOOS string
-
-	// GOARM is the current ARM variant, if any.  It must either be empty or be
-	// a valid and supported GOARM value.
-	GOARM string
-
-	// GOMIPS is the current MIPS variant, if any.  It must either be empty or
-	// be a valid and supported GOMIPS value.
-	GOMIPS string
 
 	// ConfName is the name of the current configuration file.  It must not be
 	// empty.
@@ -131,23 +104,29 @@ type Config struct {
 
 // NewUpdater creates a new Updater.  conf must not be nil.
 func NewUpdater(conf *Config) *Updater {
+	client := *conf.Client
+	if client.Timeout == 0 {
+		client.Timeout = 2 * time.Minute
+	}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 3 || via[0].URL.Host != "github.com" || req.URL.Scheme != "https" || req.URL.Host != "release-assets.githubusercontent.com" || req.URL.User != nil {
+			return fmt.Errorf("unexpected GitHub redirect")
+		}
+		return nil
+	}
 	return &Updater{
-		client: conf.Client,
+		client: &client,
 		logger: conf.Logger,
 
 		cmdCons: conf.CommandConstructor,
 
 		version: conf.Version,
-		channel: conf.Channel,
 		goarch:  conf.GOARCH,
 		goos:    conf.GOOS,
-		goarm:   conf.GOARM,
-		gomips:  conf.GOMIPS,
 
-		confName:        conf.ConfName,
-		workDir:         conf.WorkDir,
-		execPath:        conf.ExecPath,
-		versionCheckURL: conf.VersionCheckURL.String(),
+		confName: conf.ConfName,
+		workDir:  conf.WorkDir,
+		execPath: conf.ExecPath,
 
 		mu: &sync.RWMutex{},
 	}
@@ -164,23 +143,23 @@ func (u *Updater) Update(ctx context.Context, firstRun bool) (err error) {
 		u.logUpdateResult(ctx, err)
 	}()
 
-	err = u.prepare(ctx)
-	if err != nil {
-		return fmt.Errorf("preparing: %w", err)
+	if u.newVersion == "" || u.digest == "" {
+		return fmt.Errorf("no compatible release")
 	}
-
+	u.updateDir, err = os.MkdirTemp(filepath.Dir(u.execPath), ".agh-update-*")
+	if err != nil {
+		return err
+	}
 	defer u.clean(ctx)
-
-	err = u.downloadPackageFile(ctx)
-	if err != nil {
-		return fmt.Errorf("downloading package file: %w", err)
+	u.updateExeName = filepath.Join(u.updateDir, "AdGuardHome")
+	if err = u.downloadPackageFile(ctx); err != nil {
+		return err
 	}
-
-	err = u.unpack(ctx)
-	if err != nil {
-		return fmt.Errorf("unpacking: %w", err)
+	var output bytes.Buffer
+	err = executil.Run(ctx, u.cmdCons, &executil.CommandConfig{Path: u.updateExeName, Args: []string{"--version"}, Stdout: &output})
+	if err != nil || strings.TrimSpace(output.String()) != "AdGuard Home, version "+u.newVersion {
+		return fmt.Errorf("unexpected PerClient binary version")
 	}
-
 	if !firstRun {
 		err = u.check(ctx)
 		if err != nil {
@@ -188,17 +167,51 @@ func (u *Updater) Update(ctx context.Context, firstRun bool) (err error) {
 		}
 	}
 
-	err = u.backup(ctx, firstRun)
-	if err != nil {
-		return fmt.Errorf("making backup: %w", err)
+	backup := filepath.Join(u.workDir, "agh-backup")
+	if err = os.MkdirAll(backup, 0700); err != nil {
+		return err
 	}
-
-	err = u.replace(ctx)
-	if err != nil {
-		return fmt.Errorf("replacing: %w", err)
+	if !firstRun {
+		if err = backupFile(u.confName, filepath.Join(backup, "AdGuardHome.yaml"), 0600); err != nil {
+			return err
+		}
 	}
-
+	if err = backupFile(u.execPath, filepath.Join(backup, filepath.Base(u.execPath)), 0755); err != nil {
+		return err
+	}
+	// Staging alongside the executable allows atomic replacement on Linux.
+	if err = os.Rename(u.updateExeName, u.execPath); err != nil {
+		return err
+	}
+	u.newVersion, u.packageURL, u.digest = "", "", ""
+	u.prevCheckTime = time.Time{}
 	return nil
+}
+
+// RestoreExecutable atomically restores the previous executable after exec fails.
+// The replacement process has not run, so the configuration is unchanged.
+func (u *Updater) RestoreExecutable() error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return backupFile(filepath.Join(u.workDir, "agh-backup", filepath.Base(u.execPath)), u.execPath, 0755)
+}
+
+func backupFile(src, dst string, mode fs.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(dst), ".backup-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = copyFile(src, f.Name(), mode); err != nil {
+		return err
+	}
+	if err = os.Chmod(f.Name(), mode); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), dst)
 }
 
 // logUpdateResult logs the result of the update operation.
@@ -220,65 +233,6 @@ func (u *Updater) NewVersion() (nv string) {
 	return u.newVersion
 }
 
-// prepare fills all necessary fields in Updater object.
-func (u *Updater) prepare(ctx context.Context) (err error) {
-	u.updateDir = filepath.Join(u.workDir, fmt.Sprintf("agh-update-%s", u.newVersion))
-
-	_, pkgNameOnly := filepath.Split(u.packageURL)
-	if pkgNameOnly == "" {
-		return fmt.Errorf("invalid PackageURL: %q", u.packageURL)
-	}
-
-	u.packageName = filepath.Join(u.updateDir, pkgNameOnly)
-	u.backupDir = filepath.Join(u.workDir, "agh-backup")
-
-	updateExeName := "AdGuardHome"
-	if u.goos == "windows" {
-		updateExeName = "AdGuardHome.exe"
-	}
-
-	u.backupExeName = filepath.Join(u.backupDir, filepath.Base(u.execPath))
-	u.updateExeName = filepath.Join(u.updateDir, updateExeName)
-
-	u.logger.InfoContext(
-		ctx,
-		"updating",
-		"from", version.Version(),
-		"to", u.newVersion,
-		"package_url", u.packageURL,
-	)
-
-	u.currentExeName = u.execPath
-	_, err = os.Stat(u.currentExeName)
-	if err != nil {
-		return fmt.Errorf("checking %q: %w", u.currentExeName, err)
-	}
-
-	return nil
-}
-
-// unpack extracts the files from the downloaded archive.
-func (u *Updater) unpack(ctx context.Context) (err error) {
-	_, pkgNameOnly := filepath.Split(u.packageURL)
-
-	u.logger.InfoContext(ctx, "unpacking package", "package_name", pkgNameOnly)
-	if strings.HasSuffix(pkgNameOnly, ".zip") {
-		u.unpackedFiles, err = u.unpackZip(ctx, u.packageName, u.updateDir)
-		if err != nil {
-			return fmt.Errorf(".zip unpack failed: %w", err)
-		}
-	} else if strings.HasSuffix(pkgNameOnly, ".tar.gz") {
-		u.unpackedFiles, err = u.unpackTarGz(ctx, u.packageName, u.updateDir)
-		if err != nil {
-			return fmt.Errorf(".tar.gz unpack failed: %w", err)
-		}
-	} else {
-		return fmt.Errorf("unknown package extension")
-	}
-
-	return nil
-}
-
 // check returns an error if the configuration file couldn't be used with the
 // version of AdGuard Home just downloaded.
 func (u *Updater) check(ctx context.Context) (err error) {
@@ -295,7 +249,7 @@ func (u *Updater) check(ctx context.Context) (err error) {
 		"end of the output"
 
 	var (
-		args = []string{"--check-config"}
+		args = []string{"--check-config", "-w", u.updateDir, "-c", filepath.Join(u.updateDir, "AdGuardHome.yaml")}
 		buf  bytes.Buffer
 	)
 
@@ -320,68 +274,6 @@ func (u *Updater) check(ctx context.Context) (err error) {
 	return nil
 }
 
-// backup makes a backup of the current configuration and supporting files.  It
-// ignores the configuration file if firstRun is true.
-func (u *Updater) backup(ctx context.Context, firstRun bool) (err error) {
-	u.logger.InfoContext(ctx, "backing up current configuration")
-
-	_ = os.Mkdir(u.backupDir, aghos.DefaultPermDir)
-	if !firstRun {
-		err = copyFile(u.confName, filepath.Join(u.backupDir, "AdGuardHome.yaml"), aghos.DefaultPermFile)
-		if err != nil {
-			return fmt.Errorf("copyFile() failed: %w", err)
-		}
-	}
-
-	wd := u.workDir
-	err = u.copySupportingFiles(ctx, u.unpackedFiles, wd, u.backupDir)
-	if err != nil {
-		return fmt.Errorf("copySupportingFiles(%s, %s) failed: %w", wd, u.backupDir, err)
-	}
-
-	return nil
-}
-
-// replace moves the current executable with the updated one and also copies the
-// supporting files.
-func (u *Updater) replace(ctx context.Context) (err error) {
-	err = u.copySupportingFiles(ctx, u.unpackedFiles, u.updateDir, u.workDir)
-	if err != nil {
-		return fmt.Errorf("copySupportingFiles(%s, %s) failed: %w", u.updateDir, u.workDir, err)
-	}
-
-	u.logger.InfoContext(
-		ctx,
-		"backing up current executable",
-		"from", u.currentExeName,
-		"to", u.backupExeName,
-	)
-	err = os.Rename(u.currentExeName, u.backupExeName)
-	if err != nil {
-		return err
-	}
-
-	if u.goos == "windows" {
-		// Use copy, since renaming fails with "File in use" error.
-		err = copyFile(u.updateExeName, u.currentExeName, aghos.DefaultPermExe)
-	} else {
-		err = os.Rename(u.updateExeName, u.currentExeName)
-	}
-	if err != nil {
-		return err
-	}
-
-	u.logger.InfoContext(
-		ctx,
-		"replacing current executable",
-		"from", u.updateExeName,
-		"to", u.currentExeName,
-	)
-
-	return nil
-}
-
-// clean removes the temporary directory itself and all it's contents.
 func (u *Updater) clean(ctx context.Context) {
 	err := os.RemoveAll(u.updateDir)
 	if err != nil {
@@ -417,217 +309,63 @@ func (u *Updater) downloadPackageFile(ctx context.Context) (err error) {
 		return fmt.Errorf("io.ReadAll() failed: %w", err)
 	}
 
-	err = os.Mkdir(u.updateDir, aghos.DefaultPermDir)
-	if err != nil {
-		// TODO(a.garipov):  Consider returning this error.
-		u.logger.WarnContext(ctx, "creating update dir", slogutil.KeyError, err)
+	if resp.StatusCode != http.StatusOK || fmt.Sprintf("sha256:%x", sha256.Sum256(body)) != u.digest {
+		return fmt.Errorf("invalid release download or SHA-256")
 	}
+	return u.extract(body)
+}
 
-	u.logger.InfoContext(ctx, "saving package", "to", u.packageName)
-
-	err = os.WriteFile(u.packageName, body, aghos.DefaultPermFile)
+func (u *Updater) extract(body []byte) error {
+	gz, err := gzip.NewReader(bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("writing package file: %w", err)
+		return err
 	}
-
+	defer gz.Close()
+	tr := tar.NewReader(io.LimitReader(gz, 128<<20))
+	root := "AdGuardHome-perclient-" + u.goos + "-" + u.goarch + "/"
+	found := false
+	for {
+		h, e := tr.Next()
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			return e
+		}
+		if h.Name == root && h.Typeflag == tar.TypeDir {
+			continue
+		}
+		if h.Typeflag != tar.TypeReg {
+			return fmt.Errorf("unexpected archive link or directory")
+		}
+		switch h.Name {
+		case root + "README-perclient.ru.md", root + "LICENSE.txt":
+			continue
+		case root + "AdGuardHome":
+			if found || h.Size <= 0 || h.Size > 96<<20 {
+				return fmt.Errorf("invalid executable")
+			}
+			found = true
+			f, e := os.OpenFile(u.updateExeName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
+			if e != nil {
+				return e
+			}
+			_, e = io.CopyN(f, tr, h.Size)
+			if ce := f.Close(); e != nil {
+				return e
+			} else if ce != nil {
+				return ce
+			}
+		default:
+			return fmt.Errorf("unexpected archive member %q", h.Name)
+		}
+	}
+	if !found {
+		return fmt.Errorf("missing AdGuardHome")
+	}
 	return nil
 }
 
-// unpackTarGzFile unpacks one file from a .tar.gz archive into outDir.  All
-// arguments must not be empty.
-func (u *Updater) unpackTarGzFile(
-	ctx context.Context,
-	outDir string,
-	tr *tar.Reader,
-	hdr *tar.Header,
-) (name string, err error) {
-	name = filepath.Base(hdr.Name)
-	if name == "" {
-		return "", nil
-	}
-
-	outName := filepath.Join(outDir, name)
-
-	if hdr.Typeflag == tar.TypeDir {
-		if name == "AdGuardHome" {
-			// Top-level AdGuardHome/.  Skip it.
-			//
-			// TODO(a.garipov): This whole package needs to be rewritten and
-			// covered in more integration tests.  It has weird assumptions and
-			// file mode issues.
-			return "", nil
-		}
-
-		err = os.Mkdir(outName, os.FileMode(hdr.Mode&0o755))
-		if err != nil && !errors.Is(err, os.ErrExist) {
-			return "", fmt.Errorf("creating directory %q: %w", outName, err)
-		}
-
-		u.logger.InfoContext(ctx, "created directory", "name", outName)
-
-		return "", nil
-	}
-
-	if hdr.Typeflag != tar.TypeReg {
-		u.logger.WarnContext(
-			ctx,
-			"unknown file type; skipping",
-			"file_name", name,
-			"type", hdr.Typeflag,
-		)
-
-		return "", nil
-	}
-
-	var wc io.WriteCloser
-	wc, err = os.OpenFile(outName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(hdr.Mode)&0o755)
-	if err != nil {
-		return "", fmt.Errorf("os.OpenFile(%s): %w", outName, err)
-	}
-	defer func() { err = errors.WithDeferred(err, wc.Close()) }()
-
-	_, err = io.Copy(wc, tr)
-	if err != nil {
-		return "", fmt.Errorf("io.Copy(): %w", err)
-	}
-
-	u.logger.InfoContext(ctx, "created file", "name", outName)
-
-	return name, nil
-}
-
-// unpackTarGz unpack all files from a .tar.gz archive to outDir.  Existing
-// files are overwritten.  All files are created inside outDir.  files are the
-// list of created files.
-func (u *Updater) unpackTarGz(
-	ctx context.Context,
-	tarfile string,
-	outDir string,
-) (files []string, err error) {
-	f, err := os.Open(tarfile)
-	if err != nil {
-		return nil, fmt.Errorf("os.Open(): %w", err)
-	}
-	defer func() { err = errors.WithDeferred(err, f.Close()) }()
-
-	gzReader, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, fmt.Errorf("gzip.NewReader(): %w", err)
-	}
-	defer func() { err = errors.WithDeferred(err, gzReader.Close()) }()
-
-	tarReader := tar.NewReader(gzReader)
-	for {
-		var hdr *tar.Header
-		hdr, err = tarReader.Next()
-		if errors.Is(err, io.EOF) {
-			err = nil
-
-			break
-		} else if err != nil {
-			err = fmt.Errorf("tarReader.Next(): %w", err)
-
-			break
-		}
-
-		var name string
-		name, err = u.unpackTarGzFile(ctx, outDir, tarReader, hdr)
-
-		if name != "" {
-			files = append(files, name)
-		}
-	}
-
-	return files, err
-}
-
-// unpackZipFile unpacks one file from a .zip archive into outDir.  All
-// arguments must not be empty.
-func (u *Updater) unpackZipFile(
-	ctx context.Context,
-	outDir string,
-	zf *zip.File,
-) (name string, err error) {
-	var rc io.ReadCloser
-	rc, err = zf.Open()
-	if err != nil {
-		return "", fmt.Errorf("zip file Open(): %w", err)
-	}
-	defer func() { err = errors.WithDeferred(err, rc.Close()) }()
-
-	fi := zf.FileInfo()
-	name = fi.Name()
-	if name == "" {
-		return "", nil
-	}
-
-	outputName := filepath.Join(outDir, name)
-	if fi.IsDir() {
-		if name == "AdGuardHome" {
-			// Top-level AdGuardHome/.  Skip it.
-			//
-			// TODO(a.garipov): See the similar TODO in
-			// [Updater.unpackTarGzFile].
-			return "", nil
-		}
-
-		err = os.Mkdir(outputName, fi.Mode())
-		if err != nil && !errors.Is(err, os.ErrExist) {
-			return "", fmt.Errorf("creating directory %q: %w", outputName, err)
-		}
-
-		u.logger.InfoContext(ctx, "created directory", "name", outputName)
-
-		return "", nil
-	}
-
-	var wc io.WriteCloser
-	wc, err = os.OpenFile(outputName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, fi.Mode())
-	if err != nil {
-		return "", fmt.Errorf("os.OpenFile(): %w", err)
-	}
-	defer func() { err = errors.WithDeferred(err, wc.Close()) }()
-
-	_, err = io.Copy(wc, rc)
-	if err != nil {
-		return "", fmt.Errorf("io.Copy(): %w", err)
-	}
-
-	u.logger.InfoContext(ctx, "created file", "name", outputName)
-
-	return name, nil
-}
-
-// unpackZip unpack all files from a .zip archive to outDir.  Existing files are
-// overwritten.  All files are created inside outDir.  files are the list of
-// created files.
-func (u *Updater) unpackZip(
-	ctx context.Context,
-	zipfile string,
-	outDir string,
-) (files []string, err error) {
-	zrc, err := zip.OpenReader(zipfile)
-	if err != nil {
-		return nil, fmt.Errorf("zip.OpenReader(): %w", err)
-	}
-	defer func() { err = errors.WithDeferred(err, zrc.Close()) }()
-
-	for _, zf := range zrc.File {
-		var name string
-		name, err = u.unpackZipFile(ctx, outDir, zf)
-		if err != nil {
-			break
-		}
-
-		if name != "" {
-			files = append(files, name)
-		}
-	}
-
-	return files, err
-}
-
-// copyFile copies a file from src to dst with the specified permissions.
 func copyFile(src, dst string, perm fs.FileMode) (err error) {
 	d, err := os.ReadFile(src)
 	if err != nil {
@@ -639,35 +377,6 @@ func copyFile(src, dst string, perm fs.FileMode) (err error) {
 	if err != nil {
 		// Don't wrap the error, since it's informative enough as is.
 		return err
-	}
-
-	return nil
-}
-
-// copySupportingFiles copies each file specified in files from srcdir to
-// dstdir.  If a file specified as a path, only the name of the file is used.
-// It skips AdGuardHome, AdGuardHome.exe, and AdGuardHome.yaml.
-func (u *Updater) copySupportingFiles(
-	ctx context.Context,
-	files []string,
-	srcdir string,
-	dstdir string,
-) (err error) {
-	for _, f := range files {
-		_, name := filepath.Split(f)
-		if name == "AdGuardHome" || name == "AdGuardHome.exe" || name == "AdGuardHome.yaml" {
-			continue
-		}
-
-		src := filepath.Join(srcdir, name)
-		dst := filepath.Join(dstdir, name)
-
-		err = copyFile(src, dst, aghos.DefaultPermFile)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-
-		u.logger.InfoContext(ctx, "copied", "from", src, "to", dst)
 	}
 
 	return nil

@@ -5,16 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
-	"slices"
+	"regexp"
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghalg"
 	"github.com/AdguardTeam/golibs/errors"
 	"github.com/AdguardTeam/golibs/ioutil"
-	"github.com/AdguardTeam/golibs/validate"
 	"github.com/c2h5oh/datasize"
+	"golang.org/x/mod/semver"
 )
 
 // TODO(a.garipov): Make configurable.
@@ -32,7 +31,7 @@ type VersionInfo struct {
 
 // maxVersionRespSize is the maximum length in bytes for version information
 // response.
-const maxVersionRespSize datasize.ByteSize = 64 * datasize.KB
+const maxVersionRespSize datasize.ByteSize = 8 * datasize.MB
 
 // VersionInfo downloads the latest version information.  If forceRecheck is
 // false and there are cached results, those results are returned.
@@ -48,7 +47,9 @@ func (u *Updater) VersionInfo(ctx context.Context, forceRecheck bool) (vi Versio
 		return u.prevCheckResult, u.prevCheckError
 	}
 
-	vcu := u.versionCheckURL
+	u.newVersion, u.packageURL, u.digest = "", "", ""
+	u.prevCheckTime = time.Time{}
+	vcu := DefaultVersionURL().String()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, vcu, nil)
 	if err != nil {
 		return VersionInfo{}, fmt.Errorf("constructing request to %s: %w", vcu, err)
@@ -85,102 +86,44 @@ func (u *Updater) VersionInfo(ctx context.Context, forceRecheck bool) (vi Versio
 	return u.prevCheckResult, u.prevCheckError
 }
 
-// parseVersionResponse parses version-related data and unmarshals it into the
-// [VersionInfo] structure.
-func (u *Updater) parseVersionResponse(
-	ctx context.Context,
-	data []byte,
-) (vi VersionInfo, err error) {
-	info := VersionInfo{
-		CanAutoUpdate: aghalg.NBFalse,
-	}
-	versionJSON := map[string]string{
-		"version":          "",
-		"announcement":     "",
-		"announcement_url": "",
-	}
-	err = json.Unmarshal(data, &versionJSON)
-	if err != nil {
-		return info, fmt.Errorf("version.json: %w", err)
-	}
+const releases = "https://github.com/1nfeRiuM/AdGuardHome/releases"
 
-	for k, v := range versionJSON {
-		err = validate.NotEmpty("version_json_value", v)
-		if err != nil {
-			return info, fmt.Errorf("bad value for %q key: %w", k, err)
+var tagPattern = regexp.MustCompile(`^v([0-9]+\.[0-9]+\.[0-9]+)-perclient\.[0-9]+$`)
+var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+type release struct {
+	Tag    string `json:"tag_name"`
+	Draft  bool
+	Assets []struct {
+		Name, Digest string
+		URL          string `json:"browser_download_url"`
+	}
+}
+
+func (u *Updater) parseVersionResponse(_ context.Context, data []byte) (VersionInfo, error) {
+	info := VersionInfo{NewVersion: u.version, CanAutoUpdate: aghalg.NBFalse}
+	var list []release
+	if err := json.Unmarshal(data, &list); err != nil {
+		return info, err
+	}
+	if !tagPattern.MatchString(u.version) || !semver.IsValid(u.version) || u.goos != "linux" || (u.goarch != "amd64" && u.goarch != "arm64") {
+		return info, nil
+	}
+	for _, r := range list {
+		m := tagPattern.FindStringSubmatch(r.Tag)
+		if r.Draft || m == nil || !semver.IsValid(r.Tag) || semver.Compare(r.Tag, info.NewVersion) <= 0 {
+			continue
+		}
+		name := "AdGuardHome-perclient-" + m[1] + "-" + u.goos + "-" + u.goarch + ".tar.gz"
+		url := releases + "/download/" + r.Tag + "/" + name
+		for _, a := range r.Assets {
+			if a.Name != name || a.URL != url || !digestPattern.MatchString(a.Digest) {
+				continue
+			}
+			info = VersionInfo{NewVersion: r.Tag, Announcement: "AdGuard Home PerClient " + r.Tag, AnnouncementURL: releases + "/tag/" + r.Tag, CanAutoUpdate: aghalg.NBTrue}
+			u.newVersion, u.packageURL, u.digest = r.Tag, url, a.Digest
+			break
 		}
 	}
-
-	info.NewVersion = versionJSON["version"]
-	info.Announcement = versionJSON["announcement"]
-	info.AnnouncementURL = versionJSON["announcement_url"]
-
-	packageURL, key, found := u.downloadURL(ctx, versionJSON)
-	if !found {
-		return info, fmt.Errorf("version.json: bad key %q: %w", key, errors.ErrNoValue)
-	}
-
-	isNewVersion := info.NewVersion != u.version
-	if isNewVersion {
-		u.logger.InfoContext(
-			ctx,
-			"a new version is available",
-			"current_version", u.version,
-			"new_version", info.NewVersion,
-		)
-	} else {
-		u.logger.DebugContext(
-			ctx,
-			"the current version is up-to-date",
-			"current_version", u.version,
-		)
-	}
-
-	info.CanAutoUpdate = aghalg.BoolToNullBool(isNewVersion)
-
-	u.newVersion = info.NewVersion
-	u.packageURL = packageURL
-
 	return info, nil
-}
-
-// downloadURL returns the download URL for current build as well as its key in
-// versionObj.  If the key is not found, it additionally prints an informative
-// log message.
-func (u *Updater) downloadURL(
-	ctx context.Context,
-	versionObj map[string]string,
-) (dlURL, key string, ok bool) {
-	if u.goarch == "arm" && u.goarm != "" {
-		key = fmt.Sprintf("download_%s_%sv%s", u.goos, u.goarch, u.goarm)
-	} else if isMIPS(u.goarch) && u.gomips != "" {
-		key = fmt.Sprintf("download_%s_%s_%s", u.goos, u.goarch, u.gomips)
-	} else {
-		key = fmt.Sprintf("download_%s_%s", u.goos, u.goarch)
-	}
-
-	dlURL, ok = versionObj[key]
-	if ok {
-		return dlURL, key, true
-	}
-
-	keys := slices.Sorted(maps.Keys(versionObj))
-
-	u.logger.ErrorContext(ctx, "key not found", "missing", key, "got", keys)
-
-	return "", key, false
-}
-
-// isMIPS returns true if arch is any MIPS architecture.
-func isMIPS(arch string) (ok bool) {
-	switch arch {
-	case
-		"mips",
-		"mips64",
-		"mips64le",
-		"mipsle":
-		return true
-	default:
-		return false
-	}
 }
