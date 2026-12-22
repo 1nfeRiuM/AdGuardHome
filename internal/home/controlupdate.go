@@ -125,7 +125,7 @@ func (web *webAPI) handleUpdate(w http.ResponseWriter, r *http.Request) {
 	l := web.logger
 
 	updater := web.conf.updater
-	if updater.NewVersion() == "" {
+	if web.conf.disableUpdate || updater.NewVersion() == "" {
 		aghhttp.ErrorAndLog(
 			ctx,
 			l,
@@ -237,7 +237,11 @@ func (web *webAPI) finishUpdate(
 	web.logger.InfoContext(ctx, "restarting", "exec_path", execPath, "args", os.Args[1:])
 	err = syscall.Exec(execPath, os.Args, os.Environ())
 	if err != nil {
-		panic(fmt.Errorf("restarting: %w", err))
+		if restoreErr := web.conf.updater.RestoreExecutable(); restoreErr != nil {
+			panic(fmt.Errorf("restarting: %w, restoring backup: %w", err, restoreErr))
+		}
+		web.logger.ErrorContext(ctx, "restart failed, restored previous executable", slogutil.KeyError, err)
+		panic(syscall.Exec(execPath, os.Args, os.Environ()))
 	}
 }
 

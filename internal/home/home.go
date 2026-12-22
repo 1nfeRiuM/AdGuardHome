@@ -1048,8 +1048,7 @@ func initUpdate(
 }
 
 // newUpdater creates a new AdGuard Home updater.  l and conf must not be nil.
-// workDir, confPath, and execPath must not be empty.  isCustomURL is true if
-// the user has specified a custom version announcement URL.
+// workDir, confPath, and execPath must not be empty.  isCustomURL is always false for the fork.
 func newUpdater(
 	ctx context.Context,
 	l *slog.Logger,
@@ -1058,30 +1057,6 @@ func newUpdater(
 	confPath string,
 	execPath string,
 ) (upd *updater.Updater, isCustomURL bool) {
-	// envName is the name of the environment variable that can be used to
-	// override the default version check URL.
-	const envName = "ADGUARD_HOME_TEST_UPDATE_VERSION_URL"
-
-	customURLStr := os.Getenv(envName)
-
-	var versionURL *url.URL
-	switch {
-	case version.Channel() == version.ChannelRelease:
-		// Only enable custom version URL for development builds.
-		l.DebugContext(ctx, "custom version url is disabled for release builds")
-	case !conf.UnsafeUseCustomUpdateIndexURL:
-		l.DebugContext(ctx, "custom version url is disabled in config")
-	default:
-		versionURL, _ = url.Parse(customURLStr)
-	}
-
-	err := urlutil.ValidateHTTPURL(versionURL)
-	if isCustomURL = err == nil; !isCustomURL {
-		l.DebugContext(ctx, "parsing custom version url", slogutil.KeyError, err)
-
-		versionURL = updater.DefaultVersionURL()
-	}
-
 	l.DebugContext(ctx, "creating updater", "config_path", confPath)
 
 	return updater.NewUpdater(&updater.Config{
@@ -1089,15 +1064,11 @@ func newUpdater(
 		Logger:             l,
 		CommandConstructor: executil.SystemCommandConstructor{},
 		Version:            version.Version(),
-		Channel:            version.Channel(),
 		GOARCH:             runtime.GOARCH,
 		GOOS:               runtime.GOOS,
-		GOARM:              version.GOARM(),
-		GOMIPS:             version.GOMIPS(),
 		WorkDir:            workDir,
 		ConfName:           confPath,
 		ExecPath:           execPath,
-		VersionCheckURL:    versionURL,
 	}), isCustomURL
 }
 
