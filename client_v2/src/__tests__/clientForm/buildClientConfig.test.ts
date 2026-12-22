@@ -136,3 +136,15 @@ describe('buildFormPayload', () => {
         });
     });
 });
+
+
+describe('encrypted client policy', () => {
+    it('round-trips limits and rewrites while omitting read-only counters', () => {
+        const dns_policy = { rate: 10, burst: 20, daily: 100, rewrites: [{domain: 'example.org', type: 'A' as const, answer:'192.0.2.1'}] };
+        const payload = buildFormPayload({name:'client', ids:['client-id'], dns_policy, dns_policy_usage:{accepted:2,rejected:1,today:2,this_month:2}});
+        const form = {...getInitialClientFormState(),...payload};
+        const config = buildClientConfig(form);
+        expect(config.dns_policy).toEqual(dns_policy);
+        expect(config).not.toHaveProperty('dns_policy_usage');
+    });
+});
