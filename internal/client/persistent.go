@@ -45,6 +45,9 @@ func (uid *UID) UnmarshalText(data []byte) error {
 
 // Persistent contains information about persistent clients.
 type Persistent struct {
+	DNSPolicy        *DNSPolicy
+	dnsPolicyRuntime *dnsPolicyRuntime
+
 	// SafeSearch handles search engine hosts rewrites.
 	SafeSearch filtering.SafeSearch
 
@@ -132,6 +135,13 @@ func (c *Persistent) validate(
 		return errors.Error("id required")
 	case c.UID == UID{} && requireUID:
 		return errors.Error("uid required")
+	}
+
+	if err := c.DNSPolicy.Validate(); err != nil {
+		return err
+	}
+	if c.DNSPolicy != nil && len(c.ClientIDs) == 0 {
+		return errors.Error("DNS policy requires a ClientID")
 	}
 
 	conf, err := proxy.ParseUpstreamsConfig(c.Upstreams, &upstream.Options{

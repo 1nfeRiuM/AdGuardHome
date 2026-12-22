@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"fmt"
+	bbolt "go.etcd.io/bbolt"
 	"log/slog"
 	"net"
 	"net/netip"
@@ -89,6 +90,8 @@ type HostsContainer interface {
 
 // StorageConfig is the client storage configuration structure.
 type StorageConfig struct {
+	DNSPolicyDBPath string
+
 	// BaseLogger is used to create loggers for other entities.  It should not
 	// have a prefix and must not be nil.
 	BaseLogger *slog.Logger
@@ -126,6 +129,8 @@ type StorageConfig struct {
 
 // Storage contains information about persistent and runtime clients.
 type Storage struct {
+	dnsPolicyDB *bbolt.DB
+
 	// logger is used for logging the operation of the client storage.  It must
 	// not be nil.
 	logger *slog.Logger
@@ -190,6 +195,16 @@ func NewStorage(ctx context.Context, conf *StorageConfig) (s *Storage, err error
 		runtimeSourceDHCP:      conf.RuntimeSourceDHCP,
 	}
 
+	s.dnsPolicyDB, err = openPolicyDB(conf.DNSPolicyDBPath)
+	if err != nil {
+		return nil, fmt.Errorf("opening DNS policy database: %w", err)
+	}
+	db := s.dnsPolicyDB
+	defer func() {
+		if err != nil && db != nil {
+			_ = db.Close()
+		}
+	}()
 	for i, p := range conf.InitialClients {
 		err = s.Add(ctx, p)
 		if err != nil {
@@ -224,7 +239,12 @@ func (s *Storage) Shutdown(_ context.Context) (err error) {
 
 	close(s.done)
 
-	return s.upstreamManager.close()
+	err = s.upstreamManager.close()
+	if s.dnsPolicyDB != nil {
+		err = errors.Join(err, s.dnsPolicyDB.Close())
+		s.dnsPolicyDB = nil
+	}
+	return err
 }
 
 // periodicARPUpdate periodically reloads runtime clients from ARP.  It is
@@ -440,6 +460,10 @@ func (s *Storage) Add(ctx context.Context, p *Persistent) (err error) {
 		return err
 	}
 
+	p.dnsPolicyRuntime, err = newDNSPolicyRuntime(s.dnsPolicyDB, p.UID)
+	if err != nil {
+		return fmt.Errorf("loading DNS policy usage: %w", err)
+	}
 	s.index.add(p)
 	s.upstreamManager.updateCustomUpstreamConfig(p)
 
@@ -627,6 +651,11 @@ func (s *Storage) RemoveByName(ctx context.Context, name string) (ok bool) {
 	}
 
 	s.index.remove(p)
+	if s.dnsPolicyDB != nil {
+		if err := s.dnsPolicyDB.Update(func(tx *bbolt.Tx) error { return tx.Bucket(policyBucket).Delete(p.UID[:]) }); err != nil {
+			s.logger.ErrorContext(ctx, "removing DNS quota", slogutil.KeyError, err)
+		}
+	}
 
 	err := s.upstreamManager.remove(p.UID)
 	if err != nil {
@@ -659,6 +688,13 @@ func (s *Storage) Update(ctx context.Context, name string, p *Persistent) (err e
 	//
 	// TODO(s.chzhen):  Remove when frontend starts handling UIDs.
 	p.UID = stored.UID
+	p.dnsPolicyRuntime = stored.dnsPolicyRuntime
+	if p.DNSPolicy == nil {
+		p.DNSPolicy = stored.DNSPolicy
+		if p.DNSPolicy != nil && len(p.ClientIDs) == 0 {
+			return errors.Error("DNS policy requires a ClientID")
+		}
+	}
 
 	err = s.index.clashes(p)
 	if err != nil {
