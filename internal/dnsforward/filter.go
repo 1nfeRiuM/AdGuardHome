@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AdguardTeam/AdGuardHome/internal/client"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
 	"github.com/AdguardTeam/urlfilter/rules"
 	"github.com/miekg/dns"
@@ -35,7 +36,14 @@ func (s *Server) filterDNSRequest(
 	q := req.Question[0]
 	host := strings.TrimSuffix(q.Name, ".")
 
-	resVal, err := s.dnsFilter.CheckHost(host, q.Qtype, dctx.setts)
+	var resVal filtering.Result
+	var matched bool
+	if policy, ok := ctx.Value(ctxKeyDNSPolicy).(*client.DNSPolicy); ok {
+		resVal, matched = policy.Filter(host)
+	}
+	if !matched {
+		resVal, err = s.dnsFilter.CheckHost(host, q.Qtype, dctx.setts)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("checking host %q: %w", host, err)
 	}

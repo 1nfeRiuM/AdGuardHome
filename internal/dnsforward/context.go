@@ -11,6 +11,7 @@ type ctxKey int
 // Context key values.
 const (
 	ctxKeyClientID ctxKey = iota
+	ctxKeyDNSPolicy
 )
 
 // contextWithClientID returns a new context with the given ID.

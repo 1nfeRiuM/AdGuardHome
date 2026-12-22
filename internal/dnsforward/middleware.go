@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/aghnet"
+	"github.com/AdguardTeam/AdGuardHome/internal/client"
 	"github.com/AdguardTeam/dnsproxy/proxy"
 	"github.com/AdguardTeam/golibs/logutil/slogutil"
 	"github.com/AdguardTeam/golibs/syncutil"
@@ -39,13 +40,24 @@ func (s *Server) Wrap(h proxy.Handler) (wrapped proxy.Handler) {
 			return s.serveBlockedResponse(pctx)
 		}
 
+		if clientID != "" {
+			ctx = contextWithClientID(ctx, clientID)
+			if provider, ok := s.conf.ClientsContainer.(interface {
+				AdmitDNSPolicy(string, time.Time) (*client.DNSPolicy, bool)
+			}); ok {
+				policy, allowed := provider.AdmitDNSPolicy(clientID, time.Now())
+				if !allowed {
+					return s.serveBlockedResponse(pctx)
+				}
+				if policy != nil {
+					ctx = context.WithValue(ctx, ctxKeyDNSPolicy, policy)
+				}
+			}
+		}
+
 		blocked = s.isBlockedHost(ctx, l, pctx.Req.Question)
 		if blocked {
 			return s.serveBlockedResponse(pctx)
-		}
-
-		if clientID != "" {
-			ctx = contextWithClientID(ctx, clientID)
 		}
 
 		return h.ServeDNS(ctx, p, pctx)
