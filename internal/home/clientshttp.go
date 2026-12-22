@@ -25,6 +25,9 @@ import (
 // TODO(a.garipov): Consider using nullbool and an optional string here?  Or
 // split into several structs?
 type clientJSON struct {
+	DNSPolicy      *client.DNSPolicy      `json:"dns_policy,omitempty"`
+	DNSPolicyUsage *client.DNSPolicyUsage `json:"dns_policy_usage,omitempty"`
+
 	// Disallowed, if non-nil and false, means that the client's IP is
 	// allowed.  Otherwise, the IP is blocked.
 	Disallowed *bool `json:"disallowed,omitempty"`
@@ -133,7 +136,7 @@ func (clients *clientsContainer) jsonToClient(
 	ctx context.Context,
 	cj clientJSON,
 ) (c *client.Persistent, err error) {
-	c = &client.Persistent{}
+	c = &client.Persistent{DNSPolicy: cj.DNSPolicy}
 	err = initPersistentFromJSON(c, cj)
 	if err != nil {
 		// Don't wrap the error since it's informative enough as is.
@@ -238,7 +241,13 @@ func copyBlockedServices(
 
 // clientToJSON converts persistent client object to JSON object.
 func clientToJSON(c *client.Persistent) (cj *clientJSON) {
+	usage := c.DNSPolicyUsage()
+	var usagePtr *client.DNSPolicyUsage
+	if c.DNSPolicy != nil {
+		usagePtr = &usage
+	}
 	return &clientJSON{
+		DNSPolicy: c.DNSPolicy, DNSPolicyUsage: usagePtr,
 		Name:                c.Name,
 		IDs:                 c.Identifiers(),
 		Tags:                c.Tags,

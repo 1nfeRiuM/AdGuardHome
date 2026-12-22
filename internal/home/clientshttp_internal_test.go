@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/AdguardTeam/AdGuardHome/internal/client"
 	"github.com/AdguardTeam/AdGuardHome/internal/filtering"
@@ -479,4 +480,33 @@ func TestClientsContainer_HandleSearchClient(t *testing.T) {
 			assert.Equal(t, tc.wantRuntime, rc)
 		})
 	}
+}
+
+func TestClientsContainer_DNSPolicyRoundTrip(t *testing.T) {
+	clients := newClientsContainer(t)
+	call := func(handler func(http.ResponseWriter, *http.Request), body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewBufferString(body))
+		w := httptest.NewRecorder()
+		handler(w, r)
+		return w
+	}
+	add := call(clients.handleAddClient, `{"name":"policy-client","ids":["policy-id"],"dns_policy":{"rate":25,"burst":10,"daily":100,"rewrites":[{"domain":"example.org","type":"A","answer":"192.0.2.3"}]}}`)
+	require.Equal(t, http.StatusOK, add.Code, add.Body.String())
+	w := httptest.NewRecorder()
+	clients.handleGetClients(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var list clientListJSON
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Clients, 1)
+	require.NotNil(t, list.Clients[0].DNSPolicy)
+	assert.Equal(t, uint32(25), list.Clients[0].DNSPolicy.Rate)
+	// The old API payload does not erase the policy when a client gets renamed.
+	update := call(clients.handleUpdateClient, `{"name":"policy-client","data":{"name":"renamed","ids":["policy-id"]}}`)
+	require.Equal(t, http.StatusOK, update.Code, update.Body.String())
+	policy, ok := clients.storage.AdmitDNSPolicy("policy-id", time.Now())
+	require.True(t, ok)
+	require.NotNil(t, policy)
+	assert.Equal(t, uint32(25), policy.Rate)
+	invalid := call(clients.handleUpdateClient, `{"name":"renamed","data":{"name":"renamed","ids":["policy-id"],"dns_policy":{"rewrites":[{"domain":"example.org","type":"A","answer":"not-an-ip"}]}}}`)
+	require.Equal(t, http.StatusBadRequest, invalid.Code)
 }

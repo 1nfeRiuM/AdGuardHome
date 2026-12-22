@@ -90,6 +90,7 @@ func (clients *clientsContainer) Init(
 	sigHdlr *signalHandler,
 	confModifier agh.ConfigModifier,
 	httpReg aghhttp.Registrar,
+	policyDBPath ...string,
 ) (err error) {
 	// TODO(s.chzhen):  Refactor it.
 	if clients.storage != nil {
@@ -130,7 +131,12 @@ func (clients *clientsContainer) Init(
 		hosts = etcHosts
 	}
 
+	dbPath := ""
+	if len(policyDBPath) > 0 {
+		dbPath = policyDBPath[0]
+	}
 	clients.storage, err = client.NewStorage(ctx, &client.StorageConfig{
+		DNSPolicyDBPath:        dbPath,
 		BaseLogger:             baseLogger,
 		Logger:                 baseLogger.With(slogutil.KeyPrefix, "client_storage"),
 		Clock:                  timeutil.SystemClock{},
@@ -190,6 +196,7 @@ func newPersistentClient(
 	}
 
 	cli = &client.Persistent{
+		DNSPolicy:             conf.DNSPolicy,
 		SafeSearchConf:        safeSearchConf,
 		Name:                  conf.Name,
 		Upstreams:             conf.Upstreams,
@@ -310,6 +317,7 @@ func (clients *clientsContainer) WriteDiskConfig(c *configmgr.ClientsConfig) {
 		}
 
 		objs = append(objs, &configmgr.Client{
+			DNSPolicy:       cli.DNSPolicy,
 			BlockedServices: bs,
 			SafeSearchConf: &configmgr.SafeSearch{
 				Enabled:    cli.SafeSearchConf.Enabled,

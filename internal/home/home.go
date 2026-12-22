@@ -440,6 +440,7 @@ func initContextClients(
 		sigHdlr,
 		confModifier,
 		httpReg,
+		filepath.Join(workDir, dataDir, "client-policy.db"),
 	)
 }
 
