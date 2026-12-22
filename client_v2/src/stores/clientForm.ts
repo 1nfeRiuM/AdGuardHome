@@ -10,6 +10,8 @@ import { addErrorToast, addSuccessToast } from './toasts';
 import { getClients, dashboardState } from './dashboard';
 
 const getInitialClientFormState = (): ClientFormState => ({
+    dns_policy: undefined,
+    dns_policy_usage: undefined,
     mode: 'add',
     originalName: '',
     name: '',
@@ -103,8 +105,7 @@ const buildFormSchedule = (
     schedule: Client['blocked_services_schedule'],
 ): ClientFormState['blocked_services_schedule'] => {
     const result: ClientFormState['blocked_services_schedule'] = {
-        time_zone:
-            schedule?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
+        time_zone: schedule?.time_zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
     };
 
     DAYS_OF_WEEK.forEach((day) => {
@@ -118,6 +119,8 @@ const buildFormSchedule = (
 };
 
 export const buildFormPayload = (client: Client): Partial<ClientFormState> => ({
+    dns_policy: client.dns_policy,
+    dns_policy_usage: client.dns_policy_usage,
     name: client.name,
     ids: client.ids || [''],
     tags: client.tags || [],
@@ -146,6 +149,19 @@ export const buildFormPayload = (client: Client): Partial<ClientFormState> => ({
 });
 
 export const buildClientConfig = (form: ClientFormState) => ({
+    ...(form.dns_policy
+        ? {
+              dns_policy: {
+                  ...form.dns_policy,
+                  allowed_domains: form.dns_policy.allowed_domains
+                      ?.map((x) => x.trim())
+                      .filter(Boolean),
+                  blocked_domains: form.dns_policy.blocked_domains
+                      ?.map((x) => x.trim())
+                      .filter(Boolean),
+              },
+          }
+        : {}),
     name: form.name,
     ids: form.ids.filter((id: string) => id.trim() !== ''),
     tags: form.tags,
