@@ -22,6 +22,7 @@ type DnsConfigState = {
     dnssec_enabled: boolean;
     upstream_dns_file: string;
     upstream_dns: string;
+    nxdomain_retry?: DNSConfig['nxdomain_retry'];
     fallback_dns: string;
     bootstrap_dns: string;
     local_ptr_upstreams: string;
@@ -197,7 +198,7 @@ const splitLines = (value: string | undefined): string[] | undefined =>
 
 export const setDnsConfig = async (
     values: Partial<DnsConfigState>,
-    opts?: { toastMessage?: string; silent?: boolean },
+    opts?: { toastMessage?: string; silent?: boolean; onSaved?: () => void },
 ) => {
     setState('processingSetConfig', true);
     try {
@@ -226,6 +227,7 @@ export const setDnsConfig = async (
         await dnsConfig(config);
         setState(reconcile({ ...untrack(() => state), ...values, processingSetConfig: false }));
 
+        opts?.onSaved?.();
         if (opts?.silent) {
             // Toggle switches — no toast needed
         } else if (opts?.toastMessage) {

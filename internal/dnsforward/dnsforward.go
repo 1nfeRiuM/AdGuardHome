@@ -336,6 +336,7 @@ func (s *Server) WriteDiskConfig(dc *configmgr.DNSConfig) {
 	dc.BogusNXDomain = slices.Clone(sc.BogusNXDomain)
 	dc.BootstrapDNS = slices.Clone(sc.BootstrapDNS)
 	dc.DisallowedClients = slices.Clone(sc.DisallowedClients)
+	dc.NXRetry = sc.NXRetry.Clone()
 	dc.FallbackDNS = slices.Clone(sc.FallbackDNS)
 	dc.IpsetList = slices.Clone(sc.IpsetList)
 	dc.PrivateRDNSResolvers = slices.Clone(s.conf.LocalPTRResolvers)
@@ -563,8 +564,14 @@ func (s *Server) Prepare(ctx context.Context, conf *ServerConfig) (err error) {
 		return fmt.Errorf("setting up fallback dns servers: %w", err)
 	}
 
+	if err = s.setupNXRetry(proxyConfig); err != nil {
+		return fmt.Errorf("configuring NXDOMAIN retry: %w", err)
+	}
 	dnsProxy, err := proxy.New(proxyConfig)
 	if err != nil {
+		if proxyConfig.NXRetry != nil {
+			_ = proxyConfig.NXRetry.Close()
+		}
 		return fmt.Errorf("creating proxy: %w", err)
 	}
 

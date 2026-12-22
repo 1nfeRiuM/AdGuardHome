@@ -20,6 +20,7 @@ import theme from 'panel/lib/theme';
 
 import { UpstreamModeDialog } from './blocks/UpstreamModeDialog';
 import { ServerAddressesDialog } from './blocks/ServerAddressesDialog';
+import { NXRetryDialog } from './blocks/NXRetryDialog';
 import { FallbackDnsDialog } from './blocks/FallbackDnsDialog';
 import { BootstrapDnsDialog } from './blocks/BootstrapDnsDialog';
 import { TimeoutDialog } from './blocks/TimeoutDialog';
@@ -30,6 +31,7 @@ export const Upstream = () => {
 
     const upstreamModeDialog = useDialog();
     const serverAddressesDialog = useDialog();
+    const retryDialog = useDialog();
     const fallbackDialog = useDialog();
     const bootstrapDialog = useDialog();
     const timeoutDialog = useDialog();
@@ -121,6 +123,19 @@ export const Upstream = () => {
 
             <SettingRow
                 variant="link"
+                id="nxdomain_retry"
+                title={intl.getMessage('dns_retry_title')}
+                description={intl.getMessage('dns_retry_desc')}
+                value={
+                    dnsConfigState.nxdomain_retry?.enabled
+                        ? intl.getMessage('dns_retry_on')
+                        : intl.getMessage('dns_retry_off')
+                }
+                onClick={retryDialog.openDialog}
+            />
+
+            <SettingRow
+                variant="link"
                 id="bootstrap_servers"
                 title={intl.getMessage('dns_bootstrap_servers')}
                 description={intl.getMessage('dns_bootstrap_dns_desc')}
@@ -188,6 +203,11 @@ export const Upstream = () => {
             <FallbackDnsDialog
                 open={fallbackDialog.open}
                 onClose={fallbackDialog.closeDialog}
+                processing={processing()}
+            />
+            <NXRetryDialog
+                open={retryDialog.open}
+                onClose={retryDialog.closeDialog}
                 processing={processing()}
             />
             <BootstrapDnsDialog

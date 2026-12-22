@@ -120,6 +120,7 @@ const config = {
     },
     plugins: [
         new CleanWebpackPlugin({
+            cleanOnceBeforeBuildPatterns: ['**/*', '!gitkeep'],
             root: PUBLIC_PATH,
             verbose: false,
             dry: false,

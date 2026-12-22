@@ -322,6 +322,7 @@ func dnsConfigToInternal(
 		UpstreamDNS:              c.UpstreamDNS,
 		UpstreamDNSFileName:      c.UpstreamDNSFileName,
 		BootstrapDNS:             c.BootstrapDNS,
+		NXRetry:                  c.NXRetry.Clone(),
 		FallbackDNS:              c.FallbackDNS,
 		UpstreamMode:             c.UpstreamMode,
 		FastestTimeout:           c.FastestTimeout,

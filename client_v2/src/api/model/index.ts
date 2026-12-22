@@ -50,6 +50,7 @@ export * from './dhcpStatus';
 export * from './dnsAnswer';
 export * from './dNSConfig';
 export * from './dNSConfigBlockingMode';
+export * from './dNSConfigNxdomainRetry';
 export * from './dNSConfigUpstreamMode';
 export * from './dnsInfo200';
 export * from './dnsQuestion';

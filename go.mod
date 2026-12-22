@@ -40,6 +40,7 @@ require (
 	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
+	golang.org/x/time v0.16.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	howett.net/plist v1.0.1
 )
@@ -157,3 +158,5 @@ tool (
 
 // See CVE-2026-98432.
 godebug multipathtcp=0
+
+replace github.com/AdguardTeam/dnsproxy v0.87.1 => ./third_party/dnsproxy

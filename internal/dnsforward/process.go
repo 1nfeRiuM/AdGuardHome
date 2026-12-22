@@ -491,6 +491,8 @@ func (s *Server) processUpstream(
 		return resultCodeError
 	}
 
+	pctx.AllowNXRetry = dctx.origQuestion.Name == "" && pctx.CustomUpstreamConfig == nil &&
+		!netutil.IsSubdomain(strings.ToLower(strings.TrimSuffix(req.Question[0].Name, ".")), s.localDomainSuffix)
 	if dctx.err = prx.Resolve(ctx, pctx); dctx.err != nil {
 		return resultCodeError
 	}

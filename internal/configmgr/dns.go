@@ -12,6 +12,7 @@ import (
 
 // DNSConfig is a block with DNS configuration params.
 type DNSConfig struct {
+	NXRetry NXRetryConfig `yaml:"nxdomain_retry,omitempty"`
 	// EDNSClientSubnet is the settings list for EDNS Client Subnet.
 	EDNSClientSubnet *EDNSClientSubnet `yaml:"edns_client_subnet"`
 
@@ -223,7 +224,5 @@ func (c *DNSConfig) Validate() (err error) {
 		return errors.ErrNoValue
 	}
 
-	// TODO(d.kolyshev):  Add more validations.
-
-	return nil
+	return c.NXRetry.Validate()
 }

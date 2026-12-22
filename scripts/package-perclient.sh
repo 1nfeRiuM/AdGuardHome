@@ -16,5 +16,15 @@ mkdir "$tmp/$dir"
 pkg=github.com/AdguardTeam/AdGuardHome/internal/version
 CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -ldflags "-s -w -X $pkg.version=$tag -X $pkg.channel=release" -o "$tmp/$dir/AdGuardHome" .
 cp README-perclient.ru.md LICENSE.txt "$tmp/$dir/"
-tar -C "$tmp" -czf "$out" "$dir"
+# Keep the updater archive allowlist unchanged while distributing the license.
+printf '\n\nModified dnsproxy v0.87.1 (AdguardTeam), licensed under Apache-2.0:\n' >> "$tmp/$dir/LICENSE.txt"
+cat third_party/dnsproxy/LICENSE >> "$tmp/$dir/LICENSE.txt"
+# The updater in perclient.2 refuses archives larger than 32 MiB.
+tar -C "$tmp" -czf "$tmp/release.tar.gz" "$dir"
+bytes=$(wc -c < "$tmp/release.tar.gz")
+if [ "$bytes" -gt 33554432 ]; then
+    echo "archive exceeds the 32 MiB updater limit ($bytes bytes)" >&2
+    exit 1
+fi
+mv "$tmp/release.tar.gz" "$out"
 sha256sum "$out"

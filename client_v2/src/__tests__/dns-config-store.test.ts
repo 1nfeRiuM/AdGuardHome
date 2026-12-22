@@ -21,6 +21,7 @@ vi.mock('panel/common/intl', () => ({
 
 import {
     getDnsConfig,
+    setDnsConfig,
     dnsConfigState,
     togglePrivatePtrResolvers,
     toggleResolveClients,
@@ -146,5 +147,23 @@ describe('togglePrivatePtrResolvers', () => {
         await togglePrivatePtrResolvers();
 
         expect(mocks.dnsConfig).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('NXDOMAIN retry', () => {
+    it('saves only the retry object and keeps the previous state on error', async () => {
+        const retry = {
+            enabled: true,
+            domains: ['example.com'],
+            upstreams: ['https://example.org/dns-query'],
+        };
+        const onSaved = vi.fn();
+        mocks.dnsConfig.mockResolvedValueOnce({});
+        await setDnsConfig({ nxdomain_retry: retry }, { onSaved });
+        expect(mocks.dnsConfig).toHaveBeenLastCalledWith({ nxdomain_retry: retry });
+        mocks.dnsConfig.mockRejectedValueOnce(new Error('invalid'));
+        await setDnsConfig({ nxdomain_retry: { ...retry, domains: [] } }, { onSaved });
+        expect(onSaved).toHaveBeenCalledTimes(1);
+        expect(dnsConfigState.nxdomain_retry).toEqual(retry);
     });
 });

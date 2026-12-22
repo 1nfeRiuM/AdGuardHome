@@ -1,4 +1,5 @@
 import type { DNSConfigBlockingMode } from './dNSConfigBlockingMode';
+import type { DNSConfigNxdomainRetry } from './dNSConfigNxdomainRetry';
 import type { DNSConfigUpstreamMode } from './dNSConfigUpstreamMode';
 
 /**
@@ -9,8 +10,11 @@ export interface DNSConfig {
     bootstrap_dns?: string[];
     /** Upstream servers, port is optional after colon.  Empty value will reset it to default values.  Comments are allowed, a comment line starts with a `#` symbol. */
     upstream_dns?: string[];
+    /** Optional complete replacement. Retry unsigned upstream NXDOMAIN only on selected public domains and their subdomains. */
+    nxdomain_retry?: DNSConfigNxdomainRetry;
     /** List of fallback DNS servers used when upstream DNS servers are not responding.  Empty value will clear the list.  Comments are allowed, a comment line starts with a `#` symbol. */
     fallback_dns?: string[];
+    /** Path to a file containing upstream DNS servers.  The file is read only when the DNS server is (re)configured and is not watched for changes.  Its contents take precedence over `upstream_dns`.  Empty lines and lines starting with `#` are ignored.  The file contents are validated on `POST /control/dns_config`. */
     upstream_dns_file?: string;
     protection_enabled?: boolean;
     ratelimit?: number;

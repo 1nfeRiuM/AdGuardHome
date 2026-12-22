@@ -41,4 +41,6 @@ coverage.txt
 node_modules/
 tmp/
 
-!/build/gitkeep
+!/build/static/
+/build/static/*
+!/build/static/gitkeep
