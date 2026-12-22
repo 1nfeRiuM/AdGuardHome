@@ -1,3 +1,5 @@
+import type { ClientDNSPolicy } from './clientDNSPolicy';
+import type { ClientDNSPolicyUsage } from './clientDNSPolicyUsage';
 import type { SafeSearchConfig } from './safeSearchConfig';
 import type { Schedule } from './schedule';
 
@@ -5,6 +7,8 @@ import type { Schedule } from './schedule';
  * Client information.
  */
 export interface Client {
+    dns_policy?: ClientDNSPolicy;
+    dns_policy_usage?: ClientDNSPolicyUsage;
     /** Name */
     name?: string;
     /** IP, CIDR, MAC, or ClientID. */
