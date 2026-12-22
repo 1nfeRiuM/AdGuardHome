@@ -313,6 +313,8 @@ export type ModalsData = {
 };
 
 export type ClientFormState = {
+    dns_policy?: Client['dns_policy'];
+    dns_policy_usage?: Client['dns_policy_usage'];
     mode: 'add' | 'edit';
     originalName: string;
     name: string;
