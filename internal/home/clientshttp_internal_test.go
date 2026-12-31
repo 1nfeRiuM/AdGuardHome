@@ -510,3 +510,53 @@ func TestClientsContainer_DNSPolicyRoundTrip(t *testing.T) {
 	invalid := call(clients.handleUpdateClient, `{"name":"renamed","data":{"name":"renamed","ids":["policy-id"],"dns_policy":{"rewrites":[{"domain":"example.org","type":"A","answer":"not-an-ip"}]}}}`)
 	require.Equal(t, http.StatusBadRequest, invalid.Code)
 }
+
+func TestClientsContainer_SNIProxyPatch(t *testing.T) {
+	clients := newClientsContainer(t)
+	call := func(handler func(http.ResponseWriter, *http.Request), body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/", bytes.NewBufferString(body))
+		w := httptest.NewRecorder()
+		handler(w, r)
+		return w
+	}
+	add := call(clients.handleAddClient, `{"name":"proxy-client","ids":["proxy-id"],"upstreams":["1.1.1.1"],"dns_policy":{"rate":25,"daily":100,"rewrites":[{"domain":"example.org","type":"A","answer":"192.0.2.3"}]}}`)
+	require.Equal(t, http.StatusOK, add.Code, add.Body.String())
+	patch := func(body string, code int) {
+		w := call(clients.handleClientSNIProxy, body)
+		require.Equal(t, code, w.Code, w.Body.String())
+	}
+	patch(`{"name":"proxy-client","enabled":true}`, http.StatusBadRequest)
+	patch(`{"name":"proxy-client","enabled":true,"ipv4":"192.0.2.100"}`, http.StatusOK)
+	patch(`{"name":"proxy-client","enabled":true,"ipv4":"localhost"}`, http.StatusBadRequest)
+	patch(`{"name":"proxy-client"}`, http.StatusBadRequest)
+	patch(`{"name":"proxy-client","enabled":false}`, http.StatusOK)
+	patch(`{"name":"proxy-client","enabled":true}`, http.StatusOK)
+	w := httptest.NewRecorder()
+	clients.handleGetClients(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	var list clientListJSON
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	assert.True(t, list.SNIProxySupported)
+	require.Len(t, list.Clients, 1)
+	c := list.Clients[0]
+	assert.Equal(t, []string{"1.1.1.1"}, c.Upstreams)
+	require.NotNil(t, c.DNSPolicy)
+	assert.Equal(t, uint32(25), c.DNSPolicy.Rate)
+	assert.Equal(t, uint64(100), c.DNSPolicy.Daily)
+	require.Len(t, c.DNSPolicy.Rewrites, 1)
+	require.NotNil(t, c.DNSPolicy.SNIProxy)
+	assert.True(t, c.DNSPolicy.SNIProxy.Enabled)
+	assert.Equal(t, "192.0.2.100", c.DNSPolicy.SNIProxy.IPv4)
+	// An old/stale full client editor cannot accidentally switch off SNI.
+	u := call(clients.handleUpdateClient, `{"name":"proxy-client","data":{"name":"proxy-client","ids":["proxy-id"],"upstreams":["1.1.1.1"],"dns_policy":{"rate":20,"daily":100,"rewrites":[{"domain":"example.org","type":"A","answer":"192.0.2.3"}],"sni_proxy":{"enabled":false}}}}`)
+	require.Equal(t, http.StatusOK, u.Code, u.Body.String())
+	p, ok := clients.storage.AdmitDNSPolicy("proxy-id", time.Now())
+	require.True(t, ok)
+	assert.True(t, p.SNIProxy.Enabled)
+	assert.Equal(t, uint32(20), p.Rate)
+	patch(`{"name":"proxy-client","enabled":false}`, http.StatusOK)
+	p, ok = clients.storage.AdmitDNSPolicy("proxy-id", time.Now())
+	require.True(t, ok)
+	assert.False(t, p.SNIProxy.Enabled)
+	assert.Equal(t, "192.0.2.100", p.SNIProxy.IPv4)
+	assert.Len(t, p.Rewrites, 1)
+}

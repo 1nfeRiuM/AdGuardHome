@@ -122,6 +122,7 @@ export const Clients = () => {
                                         <div class={s.tableSection}>
                                             <PersistentClientsTable
                                                 clients={dashboardState.clients || []}
+                                                sniProxySupported={dashboardState.sniProxySupported}
                                                 normalizedTopClients={
                                                     statsState.normalizedTopClients
                                                 }

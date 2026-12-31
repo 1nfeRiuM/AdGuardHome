@@ -4,6 +4,7 @@ import (
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v4"
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -73,4 +74,32 @@ func TestDNSPolicy_Rewrites(t *testing.T) {
 	assert.Equal(t, "target.example.net", r.CanonName)
 	p.Rewrites = append(p.Rewrites, DNSPolicyRewrite{Domain: "API.example.org", Type: "CNAME", Answer: "elsewhere.example"})
 	require.Error(t, p.Validate())
+}
+
+func TestSNIProxyConfig_YAMLRoundTrip(t *testing.T) {
+	policy := &DNSPolicy{Rate: 25, Daily: 100, AllowedDomains: []string{"example.org"},
+		Rewrites: []DNSPolicyRewrite{{Domain: "example.org", Type: "A", Answer: "192.0.2.1"}},
+		SNIProxy: &SNIProxyConfig{Enabled: true, IPv4: "192.0.2.100"}}
+	b, err := yaml.Marshal(policy)
+	require.NoError(t, err)
+	var restored DNSPolicy
+	require.NoError(t, yaml.Unmarshal(b, &restored))
+	require.NoError(t, restored.Validate())
+	assert.Equal(t, policy.Rate, restored.Rate)
+	assert.Equal(t, policy.Daily, restored.Daily)
+	assert.Equal(t, policy.AllowedDomains, restored.AllowedDomains)
+	assert.Equal(t, policy.Rewrites, restored.Rewrites)
+	assert.Equal(t, policy.SNIProxy, restored.SNIProxy)
+	restored.SNIProxy.Enabled = false
+	b, err = yaml.Marshal(&restored)
+	require.NoError(t, err)
+	var off DNSPolicy
+	require.NoError(t, yaml.Unmarshal(b, &off))
+	assert.False(t, off.SNIProxy.Enabled)
+	assert.Equal(t, "192.0.2.100", off.SNIProxy.IPv4)
+	assert.Equal(t, policy.Rewrites, off.Rewrites)
+	var old DNSPolicy
+	require.NoError(t, yaml.Unmarshal([]byte("rate: 5\n"), &old))
+	require.NoError(t, old.Validate())
+	assert.Nil(t, old.SNIProxy)
 }

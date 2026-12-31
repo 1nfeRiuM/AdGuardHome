@@ -78,9 +78,10 @@ type runtimeClientJSON struct {
 // clientListJSON contains lists of persistent clients, runtime clients and also
 // supported tags.
 type clientListJSON struct {
-	Clients        []*clientJSON       `json:"clients"`
-	RuntimeClients []runtimeClientJSON `json:"auto_clients"`
-	Tags           []string            `json:"supported_tags"`
+	SNIProxySupported bool                `json:"sni_proxy_supported"`
+	Clients           []*clientJSON       `json:"clients"`
+	RuntimeClients    []runtimeClientJSON `json:"auto_clients"`
+	Tags              []string            `json:"supported_tags"`
 }
 
 // whoisOrEmpty returns a WHOIS client information or a pointer to an empty
@@ -97,7 +98,7 @@ func whoisOrEmpty(r *client.Runtime) (info *whois.Info) {
 // handleGetClients is the handler for GET /control/clients HTTP API.
 func (clients *clientsContainer) handleGetClients(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	data := clientListJSON{}
+	data := clientListJSON{SNIProxySupported: true}
 
 	clients.lock.Lock()
 	defer clients.lock.Unlock()
@@ -523,11 +524,33 @@ func (clients *clientsContainer) findRuntime(
 	}
 }
 
+// handleClientSNIProxy patches the current client without sending its other
+// properties. Missing addresses keep their saved values.
+func (clients *clientsContainer) handleClientSNIProxy(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var req struct {
+		Name    string  `json:"name"`
+		Enabled *bool   `json:"enabled"`
+		IPv4    *string `json:"ipv4"`
+		IPv6    *string `json:"ipv6"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" || req.Enabled == nil {
+		aghhttp.ErrorAndLog(ctx, clients.logger, r, w, http.StatusBadRequest, "invalid SNI proxy request")
+		return
+	}
+	if err := clients.storage.SetSNIProxy(req.Name, *req.Enabled, req.IPv4, req.IPv6); err != nil {
+		aghhttp.ErrorAndLog(ctx, clients.logger, r, w, http.StatusBadRequest, "%s", err)
+		return
+	}
+	clients.confModifier.Apply(ctx)
+}
+
 // registerWebHandlers registers HTTP handlers.
 func (clients *clientsContainer) registerWebHandlers() {
 	clients.httpReg.Register(http.MethodGet, "/control/clients", clients.handleGetClients)
 	clients.httpReg.Register(http.MethodPost, "/control/clients/add", clients.handleAddClient)
 	clients.httpReg.Register(http.MethodPost, "/control/clients/delete", clients.handleDelClient)
 	clients.httpReg.Register(http.MethodPost, "/control/clients/update", clients.handleUpdateClient)
+	clients.httpReg.Register(http.MethodPost, "/control/clients/sni_proxy", clients.handleClientSNIProxy)
 	clients.httpReg.Register(http.MethodPost, "/control/clients/search", clients.handleSearchClient)
 }

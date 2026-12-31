@@ -34,6 +34,7 @@ type DashboardState = {
     processingVersion: boolean;
     processingClients: boolean;
     clientsInitialized: boolean;
+    sniProxySupported: boolean;
     processingUpdate: boolean;
     processingProfile: boolean;
     /** The last profile request failed, so the operator is unknown. */
@@ -67,6 +68,7 @@ const initialState: DashboardState = {
     processingVersion: true,
     processingClients: true,
     clientsInitialized: false,
+    sniProxySupported: false,
     processingUpdate: false,
     processingProfile: true,
     profileFailed: false,
@@ -413,6 +415,7 @@ export const getClients = async () => {
         const data: Clients = await clientsStatus();
         setState({
             clients: sortClients(data.clients || []),
+            sniProxySupported: data.sni_proxy_supported === true,
             autoClients: sortClients(data.auto_clients || []),
             supportedTags: data.supported_tags || [],
             processingClients: false,

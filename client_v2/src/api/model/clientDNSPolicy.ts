@@ -30,4 +30,5 @@ export interface ClientDNSPolicy {
     /** RFC3339 timestamp or empty for no expiration. */
     expires?: string;
     rewrites?: ClientDNSRewrite[];
+    sni_proxy?: { enabled?: boolean; ipv4?: string; ipv6?: string };
 }

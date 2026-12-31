@@ -13,6 +13,7 @@ import { addSuccessToast } from 'panel/stores/toasts';
 import theme from 'panel/lib/theme';
 
 import { ServiceCell } from './ServiceCell';
+import { SNIProxyControl } from './SNIProxyControl';
 import { TagCell } from './TagCell';
 import type { WebService } from './ServiceIcons';
 
@@ -21,6 +22,7 @@ import s from './PersistentClientsTable.module.pcss';
 
 type Props = {
     clients: Client[];
+    sniProxySupported?: boolean;
     normalizedTopClients?: NormalizedTopClients;
     loading?: boolean;
     onEdit: (client: Client) => void;
@@ -268,11 +270,21 @@ export const PersistentClientsTable = (props: Props) => {
                     className: s.headerCell,
                 },
                 sortable: false,
-                width: 80,
+                width: props.sniProxySupported ? 170 : 80,
                 render: (_value: unknown, row: Client) => (
                     <div class={theme.table.cell}>
                         <div class={theme.table.cellValue}>
                             <div class={theme.table.cellActions}>
+                                <Show
+                                    when={
+                                        props.sniProxySupported &&
+                                        row.ids?.some((id) =>
+                                            /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(id),
+                                        )
+                                    }
+                                >
+                                    <SNIProxyControl client={row} />
+                                </Show>
                                 <button
                                     type="button"
                                     onClick={() => props.onEdit(row)}

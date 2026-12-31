@@ -1,4 +1,9 @@
 {
+  "client_sni_proxy_on": "SNI on",
+  "client_sni_proxy_off": "SNI off",
+  "client_sni_proxy_title": "Temporary SNI proxy",
+  "client_sni_proxy_address": "IP",
+  "client_sni_proxy_note": "Redirects public address requests to the proxy until disabled. Saved rules and limits are kept. Enter at least one proxy IP; this is not a VPN.",
   "client_policy_domains": "Client domain lists",
   "client_policy_domain_note": "One exact domain or *.example.org per line. Rewrites override both lists, allow overrides block.",
   "client_policy_allowed": "Allowed domains",

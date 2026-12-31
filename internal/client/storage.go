@@ -691,9 +691,16 @@ func (s *Storage) Update(ctx context.Context, name string, p *Persistent) (err e
 	p.dnsPolicyRuntime = stored.dnsPolicyRuntime
 	if p.DNSPolicy == nil {
 		p.DNSPolicy = stored.DNSPolicy
-		if p.DNSPolicy != nil && len(p.ClientIDs) == 0 {
-			return errors.Error("DNS policy requires a ClientID")
+	} else {
+		// SNI mode is controlled only through its dedicated patch endpoint.
+		// A stale full-client editor or older app must not toggle it.
+		p.DNSPolicy.SNIProxy = nil
+		if stored.DNSPolicy != nil {
+			p.DNSPolicy.SNIProxy = stored.DNSPolicy.SNIProxy
 		}
+	}
+	if p.DNSPolicy != nil && len(p.ClientIDs) == 0 {
+		return errors.Error("DNS policy requires a ClientID")
 	}
 
 	err = s.index.clashes(p)

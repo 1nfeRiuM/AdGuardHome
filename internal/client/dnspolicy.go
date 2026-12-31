@@ -30,6 +30,7 @@ type DNSPolicy struct {
 	Disabled bool               `json:"disabled" yaml:"disabled"`
 	Expires  string             `json:"expires" yaml:"expires"`
 	Rewrites []DNSPolicyRewrite `json:"rewrites" yaml:"rewrites"`
+	SNIProxy *SNIProxyConfig    `json:"sni_proxy,omitempty" yaml:"sni_proxy,omitempty"`
 }
 
 type DNSPolicyRewrite struct {
@@ -44,6 +45,9 @@ func policyDomain(s string) string { return strings.ToLower(strings.TrimSuffix(s
 func (p *DNSPolicy) Validate() error {
 	if p == nil {
 		return nil
+	}
+	if err := p.SNIProxy.Validate(); err != nil {
+		return err
 	}
 	if p.Rate > 100000 || p.Burst > 100000 || (p.Rate == 0 && p.Burst != 0) {
 		return fmt.Errorf("DNS policy: rate/burst must be 0–100000; burst requires a rate")
@@ -159,6 +163,11 @@ func (p *DNSPolicy) Filter(host string) (result filtering.Result, ok bool) {
 	if result, ok = p.Rewrite(host); ok {
 		return result, true
 	}
+	return p.FilterDomains(host)
+}
+
+// FilterDomains applies only explicit allow/block lists, not stored DNS rewrites.
+func (p *DNSPolicy) FilterDomains(host string) (result filtering.Result, ok bool) {
 	host = policyDomain(host)
 	match := func(name string) bool {
 		name = policyDomain(name)

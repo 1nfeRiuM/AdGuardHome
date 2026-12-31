@@ -38,14 +38,38 @@ func (s *Server) filterDNSRequest(
 
 	var resVal filtering.Result
 	var matched bool
+	var redirect filtering.Result
+	var redirectMatched bool
 	if policy, ok := ctx.Value(ctxKeyDNSPolicy).(*client.DNSPolicy); ok {
-		resVal, matched = policy.Filter(host)
+		if q.Qclass == dns.ClassINET && !dctx.isDHCPHost {
+			redirect, redirectMatched = policy.SNIProxyRewrite(host, s.conf.TLSConf.ServerName, q.Qtype)
+		}
+		if redirectMatched {
+			resVal, matched = policy.FilterDomains(host)
+		} else {
+			resVal, matched = policy.Filter(host)
+		}
 	}
 	if !matched {
 		resVal, err = s.dnsFilter.CheckHost(host, q.Qtype, dctx.setts)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("checking host %q: %w", host, err)
+	}
+
+	// Retain explicit blocklists, Safe Search and local hosts even during
+	// temporary redirection; override ordinary address rewrites only.
+	if redirectMatched && !resVal.IsFiltered && resVal.Reason != filtering.FilteredSafeSearch &&
+		resVal.Reason != filtering.RewrittenAutoHosts {
+		if err = s.filterDNSRewrite(ctx, req, &redirect, pctx); err != nil {
+			return nil, err
+		}
+		for _, rr := range pctx.Res.Answer {
+			rr.Header().Ttl = 10
+		}
+		// Never assert DNSSEC authentication for a locally synthesized reply.
+		pctx.Res.AuthenticatedData = false
+		return &redirect, nil
 	}
 
 	// TODO(a.garipov): Make CheckHost return a pointer.

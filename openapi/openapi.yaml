@@ -923,6 +923,29 @@
       'responses':
         '200':
           'description': 'OK.'
+  '/clients/sni_proxy':
+    'post':
+      'tags':
+      - 'clients'
+      'operationId': 'clientsSNIProxy'
+      'summary': 'Temporarily redirect a single encrypted ClientID to an SNI proxy'
+      'requestBody':
+        'required': true
+        'content':
+          'application/json':
+            'schema':
+              'type': 'object'
+              'required': ['name', 'enabled']
+              'properties':
+                'name': {'type': 'string'}
+                'enabled': {'type': 'boolean'}
+                'ipv4': {'type': 'string', 'description': 'Omit to keep saved address; empty clears it.'}
+                'ipv6': {'type': 'string', 'description': 'Omit to keep saved address; empty clears it.'}
+      'responses':
+        '200':
+          'description': 'OK.'
+        '400':
+          'description': 'Invalid client or proxy address.'
   '/clients/search':
     'post':
       'tags':
@@ -2649,6 +2672,13 @@
         'rewrites':
           'type': 'array'
           'items': {'$ref': '#/components/schemas/ClientDNSRewrite'}
+        'sni_proxy':
+          'type': 'object'
+          'description': 'Managed by /clients/sni_proxy; normal client updates preserve it.'
+          'properties':
+            'enabled': {'type': 'boolean'}
+            'ipv4': {'type': 'string'}
+            'ipv6': {'type': 'string'}
     'ClientDNSPolicyUsage':
       'type': 'object'
       'readOnly': true
@@ -2912,6 +2942,7 @@
     'Clients':
       'type': 'object'
       'properties':
+        'sni_proxy_supported': {'type': 'boolean'}
         'clients':
           '$ref': '#/components/schemas/ClientsArray'
         'auto_clients':

@@ -1,4 +1,9 @@
 {
+  "client_sni_proxy_on": "SNI вкл.",
+  "client_sni_proxy_off": "SNI выкл.",
+  "client_sni_proxy_title": "Временный SNI-прокси",
+  "client_sni_proxy_address": "IP",
+  "client_sni_proxy_note": "Направляет публичные адресные запросы на прокси до выключения. Правила и лимиты сохраняются. Укажите хотя бы один IP прокси; это не VPN.",
   "client_policy_domains": "Списки доменов клиента",
   "client_policy_domain_note": "Один точный домен или *.example.org на строку. Перезаписи приоритетнее списков, разрешение приоритетнее блокировки.",
   "client_policy_allowed": "Разрешённые домены",
